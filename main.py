@@ -7,10 +7,12 @@ stdin/stdout. Standard library only, deterministic.
 
 Method: the grid is padded with a one-cell wall border and flattened into a
 bytearray where 1 means wall-or-visited, so neighbour checks need no boundary
-tests. Small mazes use bidirectional BFS (level-synchronous, expanding the
-smaller frontier); larger mazes use plain BFS. Both were timed on the public
-practice pack against each other and against bitset variants; the size split
-is where each wins.
+tests. Mazes whose wall fraction is at most 45% use bidirectional BFS
+(level-synchronous, expanding the smaller frontier, neighbours unrolled);
+denser corridor-like mazes use plain BFS. The split was timed on the public
+practice pack and on generated serpentine, perfect, pocket, open and dense
+cases: bidirectional wins on random, open and pocket mazes by large margins,
+plain BFS wins on one-cell corridors where both frontiers walk the same path.
 """
 
 import os
@@ -129,12 +131,119 @@ def solve_bidir(grid, W, s, e):
     return best
 
 
+def solve_bidir_fast(grid, W, s, e):
+    n = len(grid)
+    dist_a = [-1] * n
+    dist_b = [-1] * n
+    dist_a[s] = 0
+    dist_b[e] = 0
+    front_a = [s]
+    front_b = [e]
+    d_a = 0
+    d_b = 0
+    best = -1
+    while front_a and front_b:
+        if best >= 0 and d_a + d_b >= best:
+            break
+        if len(front_a) <= len(front_b):
+            nd = d_a + 1
+            nxt = []
+            app = nxt.append
+            for i in front_a:
+                j = i - 1
+                if dist_a[j] < 0:
+                    db = dist_b[j]
+                    if db >= 0:
+                        cand = nd + db
+                        if best < 0 or cand < best:
+                            best = cand
+                    elif grid[j] != 1:
+                        dist_a[j] = nd
+                        app(j)
+                j = i + 1
+                if dist_a[j] < 0:
+                    db = dist_b[j]
+                    if db >= 0:
+                        cand = nd + db
+                        if best < 0 or cand < best:
+                            best = cand
+                    elif grid[j] != 1:
+                        dist_a[j] = nd
+                        app(j)
+                j = i - W
+                if dist_a[j] < 0:
+                    db = dist_b[j]
+                    if db >= 0:
+                        cand = nd + db
+                        if best < 0 or cand < best:
+                            best = cand
+                    elif grid[j] != 1:
+                        dist_a[j] = nd
+                        app(j)
+                j = i + W
+                if dist_a[j] < 0:
+                    db = dist_b[j]
+                    if db >= 0:
+                        cand = nd + db
+                        if best < 0 or cand < best:
+                            best = cand
+                    elif grid[j] != 1:
+                        dist_a[j] = nd
+                        app(j)
+            front_a = nxt
+            d_a = nd
+        else:
+            nd = d_b + 1
+            nxt = []
+            app = nxt.append
+            for i in front_b:
+                j = i - 1
+                if dist_b[j] < 0:
+                    da = dist_a[j]
+                    if da >= 0:
+                        cand = nd + da
+                        if best < 0 or cand < best: best = cand
+                    elif grid[j] != 1:
+                        dist_b[j] = nd
+                        app(j)
+                j = i + 1
+                if dist_b[j] < 0:
+                    da = dist_a[j]
+                    if da >= 0:
+                        cand = nd + da
+                        if best < 0 or cand < best: best = cand
+                    elif grid[j] != 1:
+                        dist_b[j] = nd
+                        app(j)
+                j = i - W
+                if dist_b[j] < 0:
+                    da = dist_a[j]
+                    if da >= 0:
+                        cand = nd + da
+                        if best < 0 or cand < best: best = cand
+                    elif grid[j] != 1:
+                        dist_b[j] = nd
+                        app(j)
+                j = i + W
+                if dist_b[j] < 0:
+                    da = dist_a[j]
+                    if da >= 0:
+                        cand = nd + da
+                        if best < 0 or cand < best: best = cand
+                    elif grid[j] != 1:
+                        dist_b[j] = nd
+                        app(j)
+            front_b = nxt
+            d_b = nd
+    return best
+
+
 def solve_one(R, C, rows):
     grid, W, s, e = build_padded(rows, R, C)
     if s < 0 or e < 0:
         return -1
-    if R * C <= 8000:
-        return solve_bidir(grid, W, s, e)
+    if grid.count(1) * 100 <= 45 * len(grid):
+        return solve_bidir_fast(grid, W, s, e)
     return solve_deque(grid, W, s, e)
 
 
