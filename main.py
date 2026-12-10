@@ -8,15 +8,18 @@ stdin/stdout. Standard library only, deterministic.
 Method: the grid is padded with a one-cell wall border and flattened into a
 bytearray where 1 means wall-or-visited, so neighbour checks need no boundary
 tests. Mazes whose wall fraction is at most 45% use bidirectional BFS
-(level-synchronous, expanding the smaller frontier, neighbours unrolled);
-denser corridor-like mazes use plain BFS. The split was timed on the public
-practice pack and on generated serpentine, perfect, pocket, open and dense
-cases: bidirectional wins on random, open and pocket mazes by large margins,
-plain BFS wins on one-cell corridors where both frontiers walk the same path.
+(level-synchronous, expanding the smaller frontier, neighbours unrolled),
+except very open mazes whose exit component is large, which use A* with the
+Manhattan heuristic; denser corridor-like mazes use plain BFS. The split was
+timed on the public practice pack and on generated serpentine, perfect,
+pocket, open and dense cases: A* wins on open grids by large margins,
+bidirectional wins on random and pocket mazes, plain BFS wins on one-cell
+corridors where both frontiers walk the same path.
 """
 
 import os
 import sys
+from heapq import heappop, heappush
 
 TRANS = bytes(1 if i == 35 else 0 for i in range(256))  # '#' -> 1 (blocked), else 0
 
@@ -238,11 +241,81 @@ def solve_bidir_fast(grid, W, s, e):
     return best
 
 
+def e_component_small(grid, W, e, cap=700):
+    # Whether e's open component holds fewer than cap cells (a sealed pocket):
+    # a capped flood from e on a copy of the grid, answered by exhaustion.
+    seen = bytearray(grid)
+    q = [e]
+    seen[e] = 1
+    head = 0
+    count = 1
+    while head < len(q):
+        i = q[head]
+        head += 1
+        for j in (i - 1, i + 1, i - W, i + W):
+            if not seen[j]:
+                seen[j] = 1
+                q.append(j)
+                count += 1
+                if count >= cap:
+                    return False
+    return True
+
+
+def solve_astar(grid, W, s, e):
+    # A* with the Manhattan heuristic (consistent on a grid, so the first pop
+    # of e is optimal). Wins on very open mazes where the heuristic guides the
+    # search almost straight to e; routed only when e's component is large.
+    ex = (e % W) - 1
+    ey = (e // W) - 1
+    sx = (s % W) - 1
+    sy = (s // W) - 1
+    dist = [-1] * len(grid)
+    dist[s] = 0
+    heap = [(abs(sx - ex) + abs(sy - ey), 0, s, sx, sy)]
+    while heap:
+        _f, neg_g, u, x, y = heappop(heap)
+        g = -neg_g
+        if u == e:
+            return g
+        if dist[u] != g:
+            continue
+        ng = g + 1
+        v = u - 1
+        if grid[v] != 1:
+            dv = dist[v]
+            if dv < 0 or ng < dv:
+                dist[v] = ng
+                heappush(heap, (ng + abs(x - 1 - ex) + abs(y - ey), -ng, v, x - 1, y))
+        v = u + 1
+        if grid[v] != 1:
+            dv = dist[v]
+            if dv < 0 or ng < dv:
+                dist[v] = ng
+                heappush(heap, (ng + abs(x + 1 - ex) + abs(y - ey), -ng, v, x + 1, y))
+        v = u - W
+        if grid[v] != 1:
+            dv = dist[v]
+            if dv < 0 or ng < dv:
+                dist[v] = ng
+                heappush(heap, (ng + abs(x - ex) + abs(y - 1 - ey), -ng, v, x, y - 1))
+        v = u + W
+        if grid[v] != 1:
+            dv = dist[v]
+            if dv < 0 or ng < dv:
+                dist[v] = ng
+                heappush(heap, (ng + abs(x - ex) + abs(y + 1 - ey), -ng, v, x, y + 1))
+    return -1
+
+
 def solve_one(R, C, rows):
     grid, W, s, e = build_padded(rows, R, C)
     if s < 0 or e < 0:
         return -1
-    if grid.count(1) * 100 <= 45 * len(grid):
+    walls100 = grid.count(1) * 100
+    if walls100 <= 45 * len(grid):
+        if walls100 <= 20 * len(grid) and not e_component_small(grid, W, e):
+            return solve_astar(grid, W, s, e)
         return solve_bidir_fast(grid, W, s, e)
     return solve_deque(grid, W, s, e)
 
